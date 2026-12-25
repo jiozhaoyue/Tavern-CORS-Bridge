@@ -76,28 +76,6 @@ describe('Tavern-CORS-Bridge neutral host bridge', () => {
     expect(openSpy).toHaveBeenCalledWith('w1', 'https://example.com');
   });
 
-  it('coerces legacy SmartFetchResponse objects into standard Web Responses', async () => {
-    const g = globalThis as any;
-    g.__HOST_BRIDGE__ = {
-      version: 1,
-      transport: 'host-native',
-      fetch: vi.fn(async () => ({
-        ok: true,
-        status: 200,
-        headers: { 'content-type': 'text/plain' },
-        bodyBytes: new TextEncoder().encode('from-legacy'),
-      })),
-      webview: createNoopWebViewCapability(),
-      capabilities: () => ({ cors: false, webview: false, transport: 'host-native' }),
-    };
-
-    const api = createIsomorphicBridge();
-    expect(api.capabilities().cors).toBe(false);
-    const res = await api.fetch('https://example.com/legacy');
-    expect(res).toBeInstanceOf(Response);
-    expect(await res.text()).toBe('from-legacy');
-  });
-
   it('preserves an existing userscript gm-xmlhttprequest bridge', async () => {
     const g = globalThis as any;
     g.__HOST_BRIDGE__ = {

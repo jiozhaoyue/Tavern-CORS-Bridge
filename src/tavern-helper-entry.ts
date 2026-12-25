@@ -70,39 +70,6 @@ async function responseToBridgeResponse(res: Response): Promise<BridgeResponse> 
   };
 }
 
-async function coerceToWebResponse(res: unknown): Promise<Response> {
-  if (res instanceof Response) return res;
-  const r = res as Record<string, any> | null | undefined;
-  if (r && typeof r.arrayBuffer === 'function' && r.headers) {
-    return r as unknown as Response;
-  }
-  const status = Number(r?.status) || 200;
-  const noBody = status === 204 || status === 205 || status === 304;
-  if (noBody) {
-    return new Response(null, { status, statusText: String(r?.statusText || ''), headers: r?.headers || {} });
-  }
-  if (typeof r?.bodyBase64 === 'string') {
-    return bridgeResponseToFetchResponse({
-      status,
-      statusText: String(r?.statusText || ''),
-      headers: r?.headers || {},
-      bodyBase64: r.bodyBase64,
-    });
-  }
-  if (r?.bodyBytes instanceof Uint8Array) {
-    return new Response(r.bodyBytes as BodyInit, {
-      status,
-      statusText: String(r?.statusText || ''),
-      headers: r?.headers || {},
-    });
-  }
-  return new Response(typeof r?.bodyText === 'string' ? r.bodyText : '', {
-    status,
-    statusText: String(r?.statusText || ''),
-    headers: r?.headers || {},
-  });
-}
-
 async function bodyInitToText(body?: BodyInit | null): Promise<string | undefined> {
   if (body === undefined || body === null) return undefined;
   if (typeof body === 'string') return body;
@@ -136,19 +103,18 @@ export function createIsomorphicBridge(opts: HelperBridgeOptions = {}): HostBrid
         if (typeof existing.request === 'function') {
           return existing.request(req);
         }
-        const rawRes = await existing.fetch(req.url, {
+        const res = await existing.fetch(req.url, {
           method: req.method || 'GET',
           headers: req.headers,
           body: req.bodyBase64 ? (await bridgeResponseToFetchResponse({
             status: 200, statusText: '', headers: {}, bodyBase64: req.bodyBase64,
           }).arrayBuffer()) : undefined,
         });
-        const res = await coerceToWebResponse(rawRes);
         return responseToBridgeResponse(res);
       },
       async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
         if (typeof existing.fetch === 'function') {
-          return coerceToWebResponse(await existing.fetch(input, init));
+          return existing.fetch(input, init);
         }
         const req = await fetchArgsToBridgeRequest(input, init);
         const res = await existing.request(req);
