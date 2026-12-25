@@ -19,9 +19,8 @@ Shell-agnostic universal CORS & host capability bridge exposing a neutral `windo
 ## Neutral Runtime Contract (`window.__HOST_BRIDGE__`)
 
 - `fetch(input, init?) -> Promise<Response>` (always resolves to a standard Web `Response`)
-- `request({ url, method?, headers?, bodyBase64?, timeoutMs? }) -> Promise<BridgeResponse>`
 - `webview`: optional host multi-WebView capability pass-through (`isSupported`, `isEnabled`, `open`, `show`, `hide`, `close`, `injectScript`, `postMessage`, `onMessage`, `list`)
-- `capabilities() -> { cors: boolean, crossOriginHttp: boolean, customHeaders: boolean, streaming: boolean, webview: boolean, transport: string }`
+- `capabilities() -> { crossOriginHttp: boolean, customHeaders: boolean, streaming: boolean, webview: boolean, transport: string }`
 
 ## Development
 

@@ -34,7 +34,6 @@ export interface HostWebViewCapability {
 }
 
 export interface HostBridgeCapabilities {
-  cors: boolean;
   crossOriginHttp: boolean;
   customHeaders: boolean;
   streaming: boolean;
@@ -45,7 +44,6 @@ export interface HostBridgeCapabilities {
 export interface HostBridgeApi {
   version: number;
   transport: string;
-  request(req: BridgeRequest): Promise<BridgeResponse>;
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
   webview: HostWebViewCapability;
   capabilities(): HostBridgeCapabilities;

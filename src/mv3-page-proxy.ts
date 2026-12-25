@@ -159,7 +159,6 @@ export function installMv3Bridge(): HostBridgeApi {
   const api: HostBridgeApi = {
     version: 1,
     transport: 'mv3-extension',
-    request: mv3Request,
     async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
       if (wantsStream(init)) {
         return mv3StreamFetch(input, init);
@@ -171,7 +170,6 @@ export function installMv3Bridge(): HostBridgeApi {
     webview: existingWv,
     capabilities() {
       return {
-        cors: true,
         crossOriginHttp: true,
         customHeaders: true,
         streaming: true,

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createIsomorphicBridge, installHelperBridge } from '../src/tavern-helper-entry.js';
-import { bytesToBase64, createNoopWebViewCapability } from '../src/core.js';
+import { createNoopWebViewCapability } from '../src/core.js';
 
 function resetGlobals() {
   const g = globalThis as any;
@@ -18,7 +18,6 @@ describe('Tavern-CORS-Bridge neutral host bridge', () => {
     const api = installHelperBridge();
     expect(api.transport).toBe('direct-fetch');
     expect(api.capabilities()).toEqual({
-      cors: false,
       crossOriginHttp: false,
       customHeaders: false,
       streaming: true,
@@ -43,15 +42,8 @@ describe('Tavern-CORS-Bridge neutral host bridge', () => {
       version: 1,
       transport: 'host-native',
       fetch: vi.fn(async () => new Response('ok-native', { status: 200 })),
-      request: vi.fn(async () => ({
-        status: 200,
-        statusText: 'OK',
-        headers: { 'content-type': 'text/plain' },
-        bodyBase64: bytesToBase64(new TextEncoder().encode('ok-native')),
-      })),
       webview: hostWv,
       capabilities: () => ({
-        cors: true,
         crossOriginHttp: true,
         customHeaders: true,
         streaming: true,
@@ -63,7 +55,6 @@ describe('Tavern-CORS-Bridge neutral host bridge', () => {
     const api = createIsomorphicBridge();
     expect(api.transport).toBe('host-native');
     expect(api.capabilities()).toEqual({
-      cors: true,
       crossOriginHttp: true,
       customHeaders: true,
       streaming: true,
@@ -81,14 +72,18 @@ describe('Tavern-CORS-Bridge neutral host bridge', () => {
     g.__HOST_BRIDGE__ = {
       version: 1,
       transport: 'gm-xmlhttprequest',
-      request: vi.fn(async () => ({
+      fetch: vi.fn(async () => new Response('{"ok":true}', {
         status: 200,
-        statusText: 'OK',
         headers: { 'content-type': 'application/json' },
-        bodyBase64: bytesToBase64(new TextEncoder().encode('{"ok":true}')),
       })),
       webview: createNoopWebViewCapability(),
-      capabilities: () => ({ cors: true, webview: false, transport: 'gm-xmlhttprequest' }),
+      capabilities: () => ({
+        crossOriginHttp: true,
+        customHeaders: true,
+        streaming: true,
+        webview: false,
+        transport: 'gm-xmlhttprequest',
+      }),
     };
 
     const api = createIsomorphicBridge();
@@ -106,7 +101,7 @@ describe('Tavern-CORS-Bridge neutral host bridge', () => {
 
     const api = createIsomorphicBridge({ proxyUrl: 'https://proxy.example.com/' });
     expect(api.transport).toBe('stateless-proxy');
-    expect(api.capabilities().cors).toBe(true);
+    expect(api.capabilities().crossOriginHttp).toBe(true);
     const res = await api.fetch('https://target.example.com/data', {
       method: 'POST',
       headers: { 'X-Test': '1' },

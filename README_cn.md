@@ -19,9 +19,8 @@
 ## 中立运行时契约（`window.__HOST_BRIDGE__`）
 
 - `fetch(input, init?) -> Promise<Response>`（恒返回标准 Web `Response`）
-- `request({ url, method?, headers?, bodyBase64?, timeoutMs? }) -> Promise<BridgeResponse>`
 - `webview`：可选宿主多 WebView 能力透传（`isSupported`、`isEnabled`、`open`、`show`、`hide`、`close`、`injectScript`、`postMessage`、`onMessage`、`list`）
-- `capabilities() -> { cors: boolean, crossOriginHttp: boolean, customHeaders: boolean, streaming: boolean, webview: boolean, transport: string }`
+- `capabilities() -> { crossOriginHttp: boolean, customHeaders: boolean, streaming: boolean, webview: boolean, transport: string }`
 
 ## 开发与验证
 

@@ -159,7 +159,6 @@ export function installUserscriptBridge(): HostBridgeApi {
   const api: HostBridgeApi = {
     version: 1,
     transport: 'gm-xmlhttprequest',
-    request: gmRequest,
     async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
       if (wantsEventStream(init)) {
         return gmStreamFetch(input, init);
@@ -172,7 +171,6 @@ export function installUserscriptBridge(): HostBridgeApi {
     capabilities() {
       const wvSupported = api.webview.isSupported();
       return {
-        cors: true,
         crossOriginHttp: true,
         customHeaders: true,
         streaming: true,

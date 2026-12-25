@@ -40,10 +40,10 @@ export function mountStExtensionPanel(): void {
   root.innerHTML = `
     <div class="tcb-ext-header">
       <strong>Tavern-CORS-Bridge</strong>
-      <span class="tcb-ext-badge" data-cors="${caps.cors}">${caps.transport}</span>
+      <span class="tcb-ext-badge" data-cors="${caps.crossOriginHttp}">${caps.transport}</span>
     </div>
     <div class="tcb-ext-caps" id="tcb_ext_caps">
-      CORS: ${caps.cors ? 'ON' : 'OFF'} · Streaming: ${caps.streaming ? 'ON' : 'OFF'} · WebView: ${caps.webview ? 'ON' : 'OFF'}
+      CrossOriginHTTP: ${caps.crossOriginHttp ? 'ON' : 'OFF'} · Streaming: ${caps.streaming ? 'ON' : 'OFF'} · WebView: ${caps.webview ? 'ON' : 'OFF'}
     </div>
     <div class="tcb-ext-row">
       <input id="tcb_proxy_url" class="text_pole" type="url" value="${readProxyUrl()}" placeholder="可选无状态代理 (如 https://proxy.example.com)" />
@@ -62,8 +62,8 @@ export function mountStExtensionPanel(): void {
   const refreshView = (nextApi = installHelperBridge()) => {
     const c = nextApi.capabilities();
     badgeEl.textContent = c.transport;
-    badgeEl.dataset.cors = String(c.cors);
-    capsEl.textContent = `CORS: ${c.cors ? 'ON' : 'OFF'} · Streaming: ${c.streaming ? 'ON' : 'OFF'} · WebView: ${c.webview ? 'ON' : 'OFF'}`;
+    badgeEl.dataset.cors = String(c.crossOriginHttp);
+    capsEl.textContent = `CrossOriginHTTP: ${c.crossOriginHttp ? 'ON' : 'OFF'} · Streaming: ${c.streaming ? 'ON' : 'OFF'} · WebView: ${c.webview ? 'ON' : 'OFF'}`;
   };
 
   root.querySelector('#tcb_proxy_save')?.addEventListener('click', () => {

@@ -1,12 +1,7 @@
 import {
-  bridgeResponseToFetchResponse,
-  bytesToBase64,
   discoverExistingWebView,
-  fetchArgsToBridgeRequest,
   mountBridgeGlobal,
   normalizeHeaders,
-  type BridgeRequest,
-  type BridgeResponse,
   type HostBridgeApi,
   type HostWebViewCapability,
 } from './core.js';
@@ -43,7 +38,7 @@ function getTargets(): any[] {
 function findExistingBridge(): HostBridgeApi | null {
   for (const t of getTargets()) {
     const b = t?.__HOST_BRIDGE__ as HostBridgeApi | undefined;
-    if (b && (typeof b.request === 'function' || typeof b.fetch === 'function')) {
+    if (b && typeof b.fetch === 'function') {
       return b;
     }
   }
@@ -56,18 +51,6 @@ function findExistingWebView(): HostWebViewCapability {
     if (wv.isSupported()) return wv;
   }
   return discoverExistingWebView(globalThis);
-}
-
-async function responseToBridgeResponse(res: Response): Promise<BridgeResponse> {
-  const buf = new Uint8Array(await res.arrayBuffer());
-  const headers: Record<string, string> = {};
-  res.headers.forEach((v, k) => { headers[k] = v; });
-  return {
-    status: res.status,
-    statusText: res.statusText,
-    headers,
-    bodyBase64: bytesToBase64(buf),
-  };
 }
 
 async function bodyInitToText(body?: BodyInit | null): Promise<string | undefined> {
@@ -93,42 +76,20 @@ export function createIsomorphicBridge(opts: HelperBridgeOptions = {}): HostBrid
       existing.transport === 'gm-xmlhttprequest')
   ) {
     const existingCaps = typeof existing.capabilities === 'function' ? existing.capabilities() : null;
-    const isCors = existingCaps ? Boolean(existingCaps.cors ?? existingCaps.crossOriginHttp) : true;
-    const isStreaming = existingCaps ? Boolean(existingCaps.streaming) : existing.transport === 'gm-xmlhttprequest';
-    const isCustomHeaders = existingCaps ? Boolean(existingCaps.customHeaders ?? isCors) : isCors;
+    const crossOriginHttp = existingCaps ? Boolean(existingCaps.crossOriginHttp) : true;
+    const customHeaders = existingCaps ? Boolean(existingCaps.customHeaders) : crossOriginHttp;
+    const streaming = existingCaps ? Boolean(existingCaps.streaming) : true;
     const wrapped: HostBridgeApi = {
       version: 1,
       transport: existing.transport,
-      async request(req: BridgeRequest): Promise<BridgeResponse> {
-        if (typeof existing.request === 'function') {
-          return existing.request(req);
-        }
-        const res = await existing.fetch(req.url, {
-          method: req.method || 'GET',
-          headers: req.headers,
-          body: req.bodyBase64 ? (await bridgeResponseToFetchResponse({
-            status: 200, statusText: '', headers: {}, bodyBase64: req.bodyBase64,
-          }).arrayBuffer()) : undefined,
-        });
-        return responseToBridgeResponse(res);
-      },
-      async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-        if (typeof existing.fetch === 'function') {
-          return existing.fetch(input, init);
-        }
-        const req = await fetchArgsToBridgeRequest(input, init);
-        const res = await existing.request(req);
-        return bridgeResponseToFetchResponse(res);
-      },
+      fetch: (input, init) => existing.fetch(input, init),
       webview: existing.webview?.isSupported?.() ? existing.webview : webview,
       capabilities() {
-        const wvSupported = wrapped.webview.isSupported();
         return {
-          cors: isCors,
-          crossOriginHttp: isCors,
-          customHeaders: isCustomHeaders,
-          streaming: isStreaming,
-          webview: wvSupported,
+          crossOriginHttp,
+          customHeaders,
+          streaming,
+          webview: wrapped.webview.isSupported(),
           transport: wrapped.transport,
         };
       },
@@ -143,32 +104,21 @@ export function createIsomorphicBridge(opts: HelperBridgeOptions = {}): HostBrid
     const api: HostBridgeApi = {
       version: 1,
       transport: 'stateless-proxy',
-      async request(req: BridgeRequest): Promise<BridgeResponse> {
-        const res = await api.fetch(req.url, {
-          method: req.method || 'GET',
-          headers: req.headers,
-          body: req.bodyBase64 ? (await bridgeResponseToFetchResponse({
-            status: 200, statusText: '', headers: {}, bodyBase64: req.bodyBase64,
-          }).arrayBuffer()) : undefined,
-        });
-        return responseToBridgeResponse(res);
-      },
       async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
         const method = (init?.method || (typeof input !== 'string' && !(input instanceof URL) ? input.method : 'GET') || 'GET').toUpperCase();
         const headers = normalizeHeaders(init?.headers || (typeof input !== 'string' && !(input instanceof URL) ? input.headers : undefined));
-        const bodyText = await bodyInitToText(init?.body);
+        const body = await bodyInitToText(init?.body);
         return globalThis.fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url, method, headers, body: bodyText }),
+          body: JSON.stringify({ url, method, headers, body }),
           signal: init?.signal,
         });
       },
       webview,
       capabilities() {
         return {
-          cors: true,
           crossOriginHttp: true,
           customHeaders: true,
           streaming: true,
@@ -184,23 +134,10 @@ export function createIsomorphicBridge(opts: HelperBridgeOptions = {}): HostBrid
   const directApi: HostBridgeApi = {
     version: 1,
     transport: 'direct-fetch',
-    async request(req: BridgeRequest): Promise<BridgeResponse> {
-      const res = await globalThis.fetch(req.url, {
-        method: req.method || 'GET',
-        headers: req.headers,
-        body: req.bodyBase64 ? (await bridgeResponseToFetchResponse({
-          status: 200, statusText: '', headers: {}, bodyBase64: req.bodyBase64,
-        }).arrayBuffer()) : undefined,
-      });
-      return responseToBridgeResponse(res);
-    },
-    fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-      return globalThis.fetch(input, init);
-    },
+    fetch: (input, init) => globalThis.fetch(input, init),
     webview,
     capabilities() {
       return {
-        cors: false,
         crossOriginHttp: false,
         customHeaders: false,
         streaming: true,
