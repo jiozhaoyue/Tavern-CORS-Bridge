@@ -1,4 +1,5 @@
 import {
+  bytesToBase64,
   discoverExistingWebView,
   mountBridgeGlobal,
   normalizeHeaders,
@@ -53,14 +54,16 @@ function findExistingWebView(): HostWebViewCapability {
   return discoverExistingWebView(globalThis);
 }
 
-async function bodyInitToText(body?: BodyInit | null): Promise<string | undefined> {
-  if (body === undefined || body === null) return undefined;
-  if (typeof body === 'string') return body;
-  if (body instanceof URLSearchParams) return body.toString();
-  if (body instanceof Uint8Array) return new TextDecoder().decode(body);
-  if (body instanceof ArrayBuffer) return new TextDecoder().decode(new Uint8Array(body));
-  if (typeof Blob !== 'undefined' && body instanceof Blob) return await body.text();
-  return String(body);
+async function bodyInitToEnvelope(body?: BodyInit | null): Promise<{ body?: string; bodyBase64?: string }> {
+  if (body === undefined || body === null) return {};
+  if (typeof body === 'string') return { body };
+  if (body instanceof URLSearchParams) return { body: body.toString() };
+  if (body instanceof Uint8Array) return { bodyBase64: bytesToBase64(body) };
+  if (body instanceof ArrayBuffer) return { bodyBase64: bytesToBase64(new Uint8Array(body)) };
+  if (typeof Blob !== 'undefined' && body instanceof Blob) {
+    return { bodyBase64: bytesToBase64(new Uint8Array(await body.arrayBuffer())) };
+  }
+  return { body: String(body) };
 }
 
 export function createIsomorphicBridge(opts: HelperBridgeOptions = {}): HostBridgeApi {
@@ -108,11 +111,11 @@ export function createIsomorphicBridge(opts: HelperBridgeOptions = {}): HostBrid
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
         const method = (init?.method || (typeof input !== 'string' && !(input instanceof URL) ? input.method : 'GET') || 'GET').toUpperCase();
         const headers = normalizeHeaders(init?.headers || (typeof input !== 'string' && !(input instanceof URL) ? input.headers : undefined));
-        const body = await bodyInitToText(init?.body);
+        const bodyEnv = await bodyInitToEnvelope(init?.body);
         return globalThis.fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url, method, headers, body }),
+          body: JSON.stringify({ url, method, headers, ...bodyEnv }),
           signal: init?.signal,
         });
       },

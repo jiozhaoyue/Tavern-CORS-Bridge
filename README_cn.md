@@ -14,7 +14,7 @@
    - 油猴特权桥（`gm-xmlhttprequest`）
    - 无状态跨域代理（`stateless-proxy`，统一走 `POST /v1/proxy` JSON 协议）
    - 浏览器直连（`direct-fetch`）
-4. **原生酒馆扩展** (`dist/st-extension/` / `Tavern-CORS-Bridge-st-extension.zip`)：可装入 SillyTavern / Luker / PureLuker，自动挂载 `window.__HOST_BRIDGE__` 并提供深色设置与 `/v1/health` 探活面板。
+4. **原生酒馆扩展** (`dist/st-extension/` / `Tavern-CORS-Bridge-st-extension.zip`)：可装入任意兼容 Web 聊天宿主，自动挂载 `window.__HOST_BRIDGE__` 并提供深色设置与 `/v1/health` 探活面板。
 
 ## 中立运行时契约（`window.__HOST_BRIDGE__`）
 

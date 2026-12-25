@@ -79,9 +79,10 @@ export function mountStExtensionPanel(): void {
       statusEl.textContent = `当前通道: ${api.transport}（未配置代理 URL）`;
       return;
     }
-    statusEl.textContent = '正在探测 /v1/health…';
+    const healthUrl = url.endsWith('/v1/health') ? url : url.endsWith('/v1') ? `${url}/health` : `${url}/v1/health`;
+    statusEl.textContent = `正在探测 ${healthUrl}…`;
     try {
-      const res = await fetch(`${url}/v1/health`);
+      const res = await fetch(healthUrl);
       if (res.ok) {
         statusEl.textContent = `代理在线 (HTTP ${res.status})`;
       } else {

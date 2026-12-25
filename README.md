@@ -14,7 +14,7 @@ Shell-agnostic universal CORS & host capability bridge exposing a neutral `windo
    - `gm-xmlhttprequest` userscript bridge
    - Stateless CORS proxy (`POST /v1/proxy` JSON envelope)
    - Direct `fetch` fallback
-4. **Native Tavern Extension** (`dist/st-extension/` / `Tavern-CORS-Bridge-st-extension.zip`): Installable SillyTavern / Luker / PureLuker extension mounting `window.__HOST_BRIDGE__` with a dark-theme settings & `/v1/health` probe panel.
+4. **Native Tavern Extension** (`dist/st-extension/` / `Tavern-CORS-Bridge-st-extension.zip`): Installable extension for compatible Web chat hosts mounting `window.__HOST_BRIDGE__` with a dark-theme settings & `/v1/health` probe panel.
 
 ## Neutral Runtime Contract (`window.__HOST_BRIDGE__`)
 

@@ -4,7 +4,7 @@ import {
   discoverExistingWebView,
   fetchArgsToBridgeRequest,
   mountBridgeGlobal,
-  normalizeHeaders,
+  wantsStreamingRequest,
   type BridgeRequest,
   type BridgeResponse,
   type HostBridgeApi,
@@ -13,11 +13,18 @@ import {
 const REQ_CHANNEL = '__TCB_MV3_REQ_V1__';
 const RES_CHANNEL = '__TCB_MV3_RES_V1__';
 
+function getTargetOrigin(): string {
+  const origin = window.location?.origin;
+  return origin && origin !== 'null' ? origin : '*';
+}
+
 let reqCounter = 0;
 const listeners = new Map<string, (msg: any) => void>();
 
 window.addEventListener('message', (ev) => {
   if (ev.source !== window) return;
+  const expected = getTargetOrigin();
+  if (expected !== '*' && ev.origin && ev.origin !== expected) return;
   const data = ev.data;
   if (!data || data.channel !== RES_CHANNEL || !data.payload) return;
   const fn = listeners.get(data.payload.id);
@@ -29,22 +36,12 @@ function nextId(): string {
   return `tcb_mv3_${Date.now().toString(36)}_${reqCounter}`;
 }
 
-function wantsStream(init?: RequestInit): boolean {
-  const h = normalizeHeaders(init?.headers);
-  for (const [k, v] of Object.entries(h)) {
-    if (k.toLowerCase() === 'accept' && v.toLowerCase().includes('text/event-stream')) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function mv3Request(req: BridgeRequest): Promise<BridgeResponse> {
   const id = nextId();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       listeners.delete(id);
-      window.postMessage({ channel: REQ_CHANNEL, payload: { type: 'TCB_FETCH_ABORT', id } }, '*');
+      window.postMessage({ channel: REQ_CHANNEL, payload: { type: 'TCB_FETCH_ABORT', id } }, getTargetOrigin());
       reject(new Error('MV3 bridge request timed out'));
     }, req.timeoutMs || 60_000);
 
@@ -76,7 +73,7 @@ function mv3Request(req: BridgeRequest): Promise<BridgeResponse> {
         bodyBase64: req.bodyBase64,
         stream: false,
       },
-    }, '*');
+    }, getTargetOrigin());
   });
 }
 
@@ -92,7 +89,7 @@ async function mv3StreamFetch(input: RequestInfo | URL, init?: RequestInit): Pro
       },
       cancel() {
         listeners.delete(id);
-        window.postMessage({ channel: REQ_CHANNEL, payload: { type: 'TCB_FETCH_ABORT', id } }, '*');
+        window.postMessage({ channel: REQ_CHANNEL, payload: { type: 'TCB_FETCH_ABORT', id } }, getTargetOrigin());
       },
     });
 
@@ -113,6 +110,17 @@ async function mv3StreamFetch(input: RequestInfo | URL, init?: RequestInit): Pro
       } else if (msg.type === 'TCB_FETCH_DONE') {
         listeners.delete(id);
         try { controller?.close(); } catch { /* closed */ }
+      } else if (msg.type === 'TCB_FETCH_RESPONSE') {
+        listeners.delete(id);
+        if (!resolved) {
+          resolved = true;
+          resolve(bridgeResponseToFetchResponse({
+            status: Number(msg.status) || 200,
+            statusText: String(msg.statusText || ''),
+            headers: msg.headers || {},
+            bodyBase64: String(msg.bodyBase64 || ''),
+          }));
+        }
       } else if (msg.type === 'TCB_FETCH_ERROR') {
         listeners.delete(id);
         const err = new Error(String(msg.error || 'MV3 stream error'));
@@ -128,7 +136,7 @@ async function mv3StreamFetch(input: RequestInfo | URL, init?: RequestInit): Pro
     if (init?.signal) {
       init.signal.addEventListener('abort', () => {
         listeners.delete(id);
-        window.postMessage({ channel: REQ_CHANNEL, payload: { type: 'TCB_FETCH_ABORT', id } }, '*');
+        window.postMessage({ channel: REQ_CHANNEL, payload: { type: 'TCB_FETCH_ABORT', id } }, getTargetOrigin());
         const err = new DOMException('Aborted', 'AbortError');
         if (!resolved) {
           resolved = true;
@@ -150,7 +158,7 @@ async function mv3StreamFetch(input: RequestInfo | URL, init?: RequestInit): Pro
         bodyBase64: req.bodyBase64,
         stream: true,
       },
-    }, '*');
+    }, getTargetOrigin());
   });
 }
 
@@ -160,7 +168,7 @@ export function installMv3Bridge(): HostBridgeApi {
     version: 1,
     transport: 'mv3-extension',
     async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-      if (wantsStream(init)) {
+      if (wantsStreamingRequest(init)) {
         return mv3StreamFetch(input, init);
       }
       const req = await fetchArgsToBridgeRequest(input, init);

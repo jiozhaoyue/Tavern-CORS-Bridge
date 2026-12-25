@@ -15,7 +15,7 @@ export interface BridgeResponse {
 
 export interface WebViewOpenOptions {
   visible?: boolean;
-  userAgentMode?: 'default' | 'chrome';
+  userAgentMode?: 'default' | 'desktop' | 'chrome';
   idleTimeoutMs?: number;
 }
 
@@ -158,6 +158,28 @@ export function discoverExistingWebView(target: any): HostWebViewCapability {
     return existing as HostWebViewCapability;
   }
   return createNoopWebViewCapability();
+}
+
+export function wantsStreamingRequest(init?: RequestInit): boolean {
+  const headers = normalizeHeaders(init?.headers);
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === 'accept' && v.toLowerCase().includes('text/event-stream')) {
+      return true;
+    }
+  }
+  const body = init?.body;
+  if (typeof body === 'string') {
+    if (/"stream"\s*:\s*true\b/i.test(body)) return true;
+  } else if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
+    try {
+      const view = body instanceof Uint8Array ? body : new Uint8Array(body);
+      if (view.byteLength <= 1024 * 1024) {
+        const preview = new TextDecoder().decode(view);
+        if (/"stream"\s*:\s*true\b/i.test(preview)) return true;
+      }
+    } catch { /* ignore */ }
+  }
+  return false;
 }
 
 export function mountBridgeGlobal(api: HostBridgeApi): void {

@@ -76,7 +76,9 @@ chrome.runtime.onConnect.addListener((port: any) => {
         });
 
         const plainHeaders = headersToPlain(res.headers);
-        if (rawMsg.stream && res.body) {
+        const contentType = String(plainHeaders['content-type'] || '').toLowerCase();
+        const shouldStream = Boolean(rawMsg.stream) || contentType.includes('text/event-stream');
+        if (shouldStream && res.body) {
           port.postMessage({
             type: 'TCB_FETCH_HEADERS',
             id: rawMsg.id,

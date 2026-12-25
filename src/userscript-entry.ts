@@ -5,8 +5,8 @@ import {
   discoverExistingWebView,
   fetchArgsToBridgeRequest,
   mountBridgeGlobal,
-  normalizeHeaders,
   parseRawHeaders,
+  wantsStreamingRequest,
   type BridgeRequest,
   type BridgeResponse,
   type HostBridgeApi,
@@ -142,16 +142,6 @@ function gmStreamFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   });
 }
 
-function wantsEventStream(init?: RequestInit): boolean {
-  const headers = normalizeHeaders(init?.headers);
-  for (const [k, v] of Object.entries(headers)) {
-    if (k.toLowerCase() === 'accept' && v.toLowerCase().includes('text/event-stream')) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export function installUserscriptBridge(): HostBridgeApi {
   const existingWv = discoverExistingWebView(
     (globalThis as any).unsafeWindow || globalThis,
@@ -160,7 +150,7 @@ export function installUserscriptBridge(): HostBridgeApi {
     version: 1,
     transport: 'gm-xmlhttprequest',
     async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-      if (wantsEventStream(init)) {
+      if (wantsStreamingRequest(init)) {
         return gmStreamFetch(input, init);
       }
       const req = await fetchArgsToBridgeRequest(input, init);
