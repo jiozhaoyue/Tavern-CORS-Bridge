@@ -9,6 +9,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   verify-and-build:
@@ -17,15 +19,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
-      - run: npm install
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
       - run: npm run verify
+      - name: Package MV3 & ST Extension zips + SHA256SUMS
+        run: |
+          (cd dist/mv3 && zip -rq ../Tavern-CORS-Bridge-mv3.zip .)
+          (cd dist/st-extension && zip -rq ../Tavern-CORS-Bridge-st-extension.zip .)
+          (cd dist && sha256sum Tavern-CORS-Bridge.user.js Tavern-CORS-Bridge-mv3.zip Tavern-CORS-Bridge-st-extension.zip tavern-helper/index.js > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: tavern-cors-bridge-dist
           path: |
             dist/Tavern-CORS-Bridge.user.js
+            dist/Tavern-CORS-Bridge-mv3.zip
+            dist/Tavern-CORS-Bridge-st-extension.zip
             dist/tavern-helper/index.js
+            dist/SHA256SUMS.txt
 
   release:
     needs: verify-and-build
@@ -36,8 +48,20 @@ jobs:
         with:
           name: tavern-cors-bridge-dist
           path: dist
+      - name: Attest build provenance (SLSA / Sigstore)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/Tavern-CORS-Bridge.user.js
+            dist/Tavern-CORS-Bridge-mv3.zip
+            dist/Tavern-CORS-Bridge-st-extension.zip
+            dist/SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             dist/Tavern-CORS-Bridge.user.js
+            dist/Tavern-CORS-Bridge-mv3.zip
+            dist/Tavern-CORS-Bridge-st-extension.zip
             dist/tavern-helper/index.js
+            dist/SHA256SUMS.txt

@@ -17,7 +17,14 @@ describe('Tavern-CORS-Bridge neutral host bridge', () => {
 
     const api = installHelperBridge();
     expect(api.transport).toBe('direct-fetch');
-    expect(api.capabilities()).toEqual({ cors: false, webview: false, transport: 'direct-fetch' });
+    expect(api.capabilities()).toEqual({
+      cors: false,
+      crossOriginHttp: false,
+      customHeaders: false,
+      streaming: true,
+      webview: false,
+      transport: 'direct-fetch',
+    });
     const res = await api.fetch('https://example.com/ping');
     expect(await res.text()).toBe('ok-direct');
     expect((globalThis as any).__HOST_BRIDGE__).toBe(api);
@@ -43,16 +50,52 @@ describe('Tavern-CORS-Bridge neutral host bridge', () => {
         bodyBase64: bytesToBase64(new TextEncoder().encode('ok-native')),
       })),
       webview: hostWv,
-      capabilities: () => ({ cors: true, webview: true, transport: 'host-native' }),
+      capabilities: () => ({
+        cors: true,
+        crossOriginHttp: true,
+        customHeaders: true,
+        streaming: true,
+        webview: true,
+        transport: 'host-native',
+      }),
     };
 
     const api = createIsomorphicBridge();
     expect(api.transport).toBe('host-native');
-    expect(api.capabilities()).toEqual({ cors: true, webview: true, transport: 'host-native' });
+    expect(api.capabilities()).toEqual({
+      cors: true,
+      crossOriginHttp: true,
+      customHeaders: true,
+      streaming: true,
+      webview: true,
+      transport: 'host-native',
+    });
     const res = await api.fetch('https://example.com/native');
     expect(await res.text()).toBe('ok-native');
     await api.webview.open('w1', 'https://example.com');
     expect(openSpy).toHaveBeenCalledWith('w1', 'https://example.com');
+  });
+
+  it('coerces legacy SmartFetchResponse objects into standard Web Responses', async () => {
+    const g = globalThis as any;
+    g.__HOST_BRIDGE__ = {
+      version: 1,
+      transport: 'host-native',
+      fetch: vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: { 'content-type': 'text/plain' },
+        bodyBytes: new TextEncoder().encode('from-legacy'),
+      })),
+      webview: createNoopWebViewCapability(),
+      capabilities: () => ({ cors: false, webview: false, transport: 'host-native' }),
+    };
+
+    const api = createIsomorphicBridge();
+    expect(api.capabilities().cors).toBe(false);
+    const res = await api.fetch('https://example.com/legacy');
+    expect(res).toBeInstanceOf(Response);
+    expect(await res.text()).toBe('from-legacy');
   });
 
   it('preserves an existing userscript gm-xmlhttprequest bridge', async () => {
@@ -76,14 +119,25 @@ describe('Tavern-CORS-Bridge neutral host bridge', () => {
     expect(await res.json()).toEqual({ ok: true });
   });
 
-  it('uses stateless-proxy when proxyUrl is configured and no privileged bridge exists', async () => {
-    const mockFetch = vi.fn(async (url: string) => new Response(`proxied:${url}`, { status: 200 }));
+  it('uses standard POST /v1/proxy JSON protocol when proxyUrl is configured', async () => {
+    const mockFetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const spec = JSON.parse(String(init?.body || '{}'));
+      return new Response(`proxied:${url}->${spec.method}:${spec.url}`, { status: 200 });
+    });
     vi.stubGlobal('fetch', mockFetch);
 
     const api = createIsomorphicBridge({ proxyUrl: 'https://proxy.example.com/' });
     expect(api.transport).toBe('stateless-proxy');
     expect(api.capabilities().cors).toBe(true);
-    const res = await api.fetch('https://target.example.com/data');
-    expect(await res.text()).toBe('proxied:https://proxy.example.com/?url=https%3A%2F%2Ftarget.example.com%2Fdata');
+    const res = await api.fetch('https://target.example.com/data', {
+      method: 'POST',
+      headers: { 'X-Test': '1' },
+      body: '{"hello":"world"}',
+    });
+    expect(await res.text()).toBe('proxied:https://proxy.example.com/v1/proxy->POST:https://target.example.com/data');
+    expect(mockFetch).toHaveBeenCalledWith(
+      'https://proxy.example.com/v1/proxy',
+      expect.objectContaining({ method: 'POST' }),
+    );
   });
 });

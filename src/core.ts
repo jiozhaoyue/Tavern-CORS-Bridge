@@ -33,13 +33,22 @@ export interface HostWebViewCapability {
   list(): string[];
 }
 
+export interface HostBridgeCapabilities {
+  cors: boolean;
+  crossOriginHttp: boolean;
+  customHeaders: boolean;
+  streaming: boolean;
+  webview: boolean;
+  transport: string;
+}
+
 export interface HostBridgeApi {
   version: number;
   transport: string;
   request(req: BridgeRequest): Promise<BridgeResponse>;
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
   webview: HostWebViewCapability;
-  capabilities(): { cors: boolean; webview: boolean; transport: string };
+  capabilities(): HostBridgeCapabilities;
 }
 
 export function createNoopWebViewCapability(): HostWebViewCapability {

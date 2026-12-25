@@ -70,13 +70,65 @@ async function responseToBridgeResponse(res: Response): Promise<BridgeResponse> 
   };
 }
 
+async function coerceToWebResponse(res: unknown): Promise<Response> {
+  if (res instanceof Response) return res;
+  const r = res as Record<string, any> | null | undefined;
+  if (r && typeof r.arrayBuffer === 'function' && r.headers) {
+    return r as unknown as Response;
+  }
+  const status = Number(r?.status) || 200;
+  const noBody = status === 204 || status === 205 || status === 304;
+  if (noBody) {
+    return new Response(null, { status, statusText: String(r?.statusText || ''), headers: r?.headers || {} });
+  }
+  if (typeof r?.bodyBase64 === 'string') {
+    return bridgeResponseToFetchResponse({
+      status,
+      statusText: String(r?.statusText || ''),
+      headers: r?.headers || {},
+      bodyBase64: r.bodyBase64,
+    });
+  }
+  if (r?.bodyBytes instanceof Uint8Array) {
+    return new Response(r.bodyBytes as BodyInit, {
+      status,
+      statusText: String(r?.statusText || ''),
+      headers: r?.headers || {},
+    });
+  }
+  return new Response(typeof r?.bodyText === 'string' ? r.bodyText : '', {
+    status,
+    statusText: String(r?.statusText || ''),
+    headers: r?.headers || {},
+  });
+}
+
+async function bodyInitToText(body?: BodyInit | null): Promise<string | undefined> {
+  if (body === undefined || body === null) return undefined;
+  if (typeof body === 'string') return body;
+  if (body instanceof URLSearchParams) return body.toString();
+  if (body instanceof Uint8Array) return new TextDecoder().decode(body);
+  if (body instanceof ArrayBuffer) return new TextDecoder().decode(new Uint8Array(body));
+  if (typeof Blob !== 'undefined' && body instanceof Blob) return await body.text();
+  return String(body);
+}
+
 export function createIsomorphicBridge(opts: HelperBridgeOptions = {}): HostBridgeApi {
   const existing = findExistingBridge();
   const webview = findExistingWebView();
   const proxyUrl = opts.proxyUrl ?? getSavedProxyUrl();
 
-  // 1. Existing Host Native or Userscript Bridge (preserve & compose)
-  if (existing && (existing.transport === 'host-native' || existing.transport === 'gm-xmlhttprequest')) {
+  // 1. Existing Host Native, MV3 Extension or Userscript Bridge (preserve & compose)
+  if (
+    existing &&
+    (existing.transport === 'host-native' ||
+      existing.transport === 'mv3-extension' ||
+      existing.transport === 'gm-xmlhttprequest')
+  ) {
+    const existingCaps = typeof existing.capabilities === 'function' ? existing.capabilities() : null;
+    const isCors = existingCaps ? Boolean(existingCaps.cors ?? existingCaps.crossOriginHttp) : true;
+    const isStreaming = existingCaps ? Boolean(existingCaps.streaming) : existing.transport === 'gm-xmlhttprequest';
+    const isCustomHeaders = existingCaps ? Boolean(existingCaps.customHeaders ?? isCors) : isCors;
     const wrapped: HostBridgeApi = {
       version: 1,
       transport: existing.transport,
@@ -84,18 +136,19 @@ export function createIsomorphicBridge(opts: HelperBridgeOptions = {}): HostBrid
         if (typeof existing.request === 'function') {
           return existing.request(req);
         }
-        const res = await existing.fetch(req.url, {
+        const rawRes = await existing.fetch(req.url, {
           method: req.method || 'GET',
           headers: req.headers,
           body: req.bodyBase64 ? (await bridgeResponseToFetchResponse({
             status: 200, statusText: '', headers: {}, bodyBase64: req.bodyBase64,
           }).arrayBuffer()) : undefined,
         });
+        const res = await coerceToWebResponse(rawRes);
         return responseToBridgeResponse(res);
       },
       async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
         if (typeof existing.fetch === 'function') {
-          return existing.fetch(input, init);
+          return coerceToWebResponse(await existing.fetch(input, init));
         }
         const req = await fetchArgsToBridgeRequest(input, init);
         const res = await existing.request(req);
@@ -103,9 +156,13 @@ export function createIsomorphicBridge(opts: HelperBridgeOptions = {}): HostBrid
       },
       webview: existing.webview?.isSupported?.() ? existing.webview : webview,
       capabilities() {
+        const wvSupported = wrapped.webview.isSupported();
         return {
-          cors: true,
-          webview: wrapped.webview.isSupported(),
+          cors: isCors,
+          crossOriginHttp: isCors,
+          customHeaders: isCustomHeaders,
+          streaming: isStreaming,
+          webview: wvSupported,
           transport: wrapped.transport,
         };
       },
@@ -113,9 +170,10 @@ export function createIsomorphicBridge(opts: HelperBridgeOptions = {}): HostBrid
     return wrapped;
   }
 
-  // 2. Stateless CORS Proxy
+  // 2. Stateless CORS Proxy (standard POST /v1/proxy JSON envelope)
   if (proxyUrl) {
     const cleanProxy = proxyUrl.replace(/\/+$/, '');
+    const endpoint = cleanProxy.endsWith('/v1/proxy') ? cleanProxy : `${cleanProxy}/v1/proxy`;
     const api: HostBridgeApi = {
       version: 1,
       transport: 'stateless-proxy',
@@ -130,18 +188,24 @@ export function createIsomorphicBridge(opts: HelperBridgeOptions = {}): HostBrid
         return responseToBridgeResponse(res);
       },
       async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-        const req = await fetchArgsToBridgeRequest(input, init);
-        const target = `${cleanProxy}/?url=${encodeURIComponent(req.url)}`;
-        return globalThis.fetch(target, {
-          method: req.method,
-          headers: normalizeHeaders(req.headers),
-          body: init?.body,
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        const method = (init?.method || (typeof input !== 'string' && !(input instanceof URL) ? input.method : 'GET') || 'GET').toUpperCase();
+        const headers = normalizeHeaders(init?.headers || (typeof input !== 'string' && !(input instanceof URL) ? input.headers : undefined));
+        const bodyText = await bodyInitToText(init?.body);
+        return globalThis.fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url, method, headers, body: bodyText }),
+          signal: init?.signal,
         });
       },
       webview,
       capabilities() {
         return {
           cors: true,
+          crossOriginHttp: true,
+          customHeaders: true,
+          streaming: true,
           webview: api.webview.isSupported(),
           transport: api.transport,
         };
@@ -171,6 +235,9 @@ export function createIsomorphicBridge(opts: HelperBridgeOptions = {}): HostBrid
     capabilities() {
       return {
         cors: false,
+        crossOriginHttp: false,
+        customHeaders: false,
+        streaming: true,
         webview: directApi.webview.isSupported(),
         transport: directApi.transport,
       };
