@@ -1,82 +1,89 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { parseRawHeaders, arrayBufferToBase64, base64ToUint8Array, saveConfiguredProxyUrl } from '../src/core.js';
-import { detectTransportChain, relayFetch, initTavernCorsBridge } from '../src/tavern-helper-entry.js';
+import { createIsomorphicBridge, installHelperBridge } from '../src/tavern-helper-entry.js';
+import { bytesToBase64, createNoopWebViewCapability } from '../src/core.js';
 
-function cleanGlobals() {
+function resetGlobals() {
   const g = globalThis as any;
-  delete g.__TAVERN_CORS_BRIDGE__;
-  delete g.__PURELUKER_CORS_BRIDGE__;
-  delete g.__TAVERN_CORS_BRIDGE_RELAY__;
-  delete g.__PURELUKER_SMART_FETCH__;
-  delete g.__TAURI__;
-  saveConfiguredProxyUrl('');
+  delete g.__HOST_BRIDGE__;
+  vi.restoreAllMocks();
 }
 
-describe('Tavern-CORS-Bridge core & relay', () => {
-  beforeEach(() => {
-    cleanGlobals();
-    vi.restoreAllMocks();
+describe('Tavern-CORS-Bridge neutral host bridge', () => {
+  beforeEach(resetGlobals);
+
+  it('falls back to direct-fetch and reports webview unsupported when no host bridge exists', async () => {
+    const mockFetch = vi.fn(async () => new Response('ok-direct', { status: 200 }));
+    vi.stubGlobal('fetch', mockFetch);
+
+    const api = installHelperBridge();
+    expect(api.transport).toBe('direct-fetch');
+    expect(api.capabilities()).toEqual({ cors: false, webview: false, transport: 'direct-fetch' });
+    const res = await api.fetch('https://example.com/ping');
+    expect(await res.text()).toBe('ok-direct');
+    expect((globalThis as any).__HOST_BRIDGE__).toBe(api);
   });
 
-  it('parses raw HTTP headers case-insensitively', () => {
-    const h = parseRawHeaders('Content-Type: application/json\r\nX-Custom: abc\nX-Custom: def');
-    expect(h['content-type']).toBe('application/json');
-    expect(h['x-custom']).toBe('abc, def');
-  });
-
-  it('round-trips binary payloads through base64', () => {
-    const src = new Uint8Array([0, 1, 127, 128, 255, 42]);
-    const b64 = arrayBufferToBase64(src);
-    expect(Array.from(base64ToUint8Array(b64))).toEqual(Array.from(src));
-  });
-
-  it('resolves transport priority: thin-shell-native > gm-xmlhttprequest > stateless-proxy > direct-fetch', async () => {
+  it('preserves and composes an existing host-native bridge and its webview capability', async () => {
     const g = globalThis as any;
-    expect(detectTransportChain()).toEqual(['direct-fetch']);
-
-    g.__TAVERN_CORS_BRIDGE__ = {
-      version: '1.0.0',
-      transport: 'gm-xmlhttprequest',
-      fetch: vi.fn(async () => ({ status: 201, headers: { 'x-src': 'gm' }, bodyText: 'gm-ok' })),
-      probe: () => ({ ok: true, transport: 'gm-xmlhttprequest', version: '1.0.0' }),
+    const openSpy = vi.fn(async () => {});
+    const hostWv = {
+      ...createNoopWebViewCapability(),
+      isSupported: () => true,
+      isEnabled: () => true,
+      open: openSpy,
     };
-    expect(detectTransportChain()).toEqual(['gm-xmlhttprequest', 'direct-fetch']);
+    g.__HOST_BRIDGE__ = {
+      version: 1,
+      transport: 'host-native',
+      fetch: vi.fn(async () => new Response('ok-native', { status: 200 })),
+      request: vi.fn(async () => ({
+        status: 200,
+        statusText: 'OK',
+        headers: { 'content-type': 'text/plain' },
+        bodyBase64: bytesToBase64(new TextEncoder().encode('ok-native')),
+      })),
+      webview: hostWv,
+      capabilities: () => ({ cors: true, webview: true, transport: 'host-native' }),
+    };
 
-    const gmRes = await relayFetch('https://example.com/gm');
-    expect(gmRes.status).toBe(201);
-    expect(gmRes.transport).toBe('gm-xmlhttprequest');
-
-    g.__PURELUKER_SMART_FETCH__ = vi.fn(async () => ({
-      status: 200,
-      headers: { 'x-src': 'native' },
-      bodyBytes: new Uint8Array([104, 105]),
-    }));
-    expect(detectTransportChain()).toEqual(['thin-shell-native', 'gm-xmlhttprequest', 'direct-fetch']);
-
-    const nativeRes = await relayFetch('https://example.com/native');
-    expect(nativeRes.status).toBe(200);
-    expect(nativeRes.transport).toBe('thin-shell-native');
-    expect(nativeRes.bodyBase64).toBe(btoa('hi'));
+    const api = createIsomorphicBridge();
+    expect(api.transport).toBe('host-native');
+    expect(api.capabilities()).toEqual({ cors: true, webview: true, transport: 'host-native' });
+    const res = await api.fetch('https://example.com/native');
+    expect(await res.text()).toBe('ok-native');
+    await api.webview.open('w1', 'https://example.com');
+    expect(openSpy).toHaveBeenCalledWith('w1', 'https://example.com');
   });
 
-  it('uses stateless proxy when configured and no privileged bridge exists', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response('proxied', { status: 202, headers: { 'x-proxy': '1' } }),
-    );
-    const res = await relayFetch('http://192.168.1.50:8000/ping', {
-      proxyUrl: 'https://proxy.example.workers.dev',
-    });
-    expect(fetchSpy).toHaveBeenCalledWith(
-      'https://proxy.example.workers.dev/?url=http%3A%2F%2F192.168.1.50%3A8000%2Fping',
-      expect.any(Object),
-    );
-    expect(res.status).toBe(202);
-    expect(res.transport).toBe('stateless-proxy');
+  it('preserves an existing userscript gm-xmlhttprequest bridge', async () => {
+    const g = globalThis as any;
+    g.__HOST_BRIDGE__ = {
+      version: 1,
+      transport: 'gm-xmlhttprequest',
+      request: vi.fn(async () => ({
+        status: 200,
+        statusText: 'OK',
+        headers: { 'content-type': 'application/json' },
+        bodyBase64: bytesToBase64(new TextEncoder().encode('{"ok":true}')),
+      })),
+      webview: createNoopWebViewCapability(),
+      capabilities: () => ({ cors: true, webview: false, transport: 'gm-xmlhttprequest' }),
+    };
+
+    const api = createIsomorphicBridge();
+    expect(api.transport).toBe('gm-xmlhttprequest');
+    const res = await api.fetch('https://example.com/api');
+    expect(await res.json()).toEqual({ ok: true });
   });
 
-  it('attaches relay API idempotently for TavernHelper hot-reload', () => {
-    const api = initTavernCorsBridge();
-    expect(api.probe().ok).toBe(true);
-    expect((globalThis as any).__TAVERN_CORS_BRIDGE__).toBe(api);
+  it('uses stateless-proxy when proxyUrl is configured and no privileged bridge exists', async () => {
+    const mockFetch = vi.fn(async (url: string) => new Response(`proxied:${url}`, { status: 200 }));
+    vi.stubGlobal('fetch', mockFetch);
+
+    const api = createIsomorphicBridge({ proxyUrl: 'https://proxy.example.com/' });
+    expect(api.transport).toBe('stateless-proxy');
+    expect(api.capabilities().cors).toBe(true);
+    const res = await api.fetch('https://target.example.com/data');
+    expect(await res.text()).toBe('proxied:https://proxy.example.com/?url=https%3A%2F%2Ftarget.example.com%2Fdata');
   });
 });

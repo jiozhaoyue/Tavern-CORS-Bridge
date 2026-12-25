@@ -1,64 +1,80 @@
 import {
-  arrayBufferToBase64,
-  attachBridgeToWindow,
-  BRIDGE_VERSION,
+  base64ToBytes,
+  bridgeResponseToFetchResponse,
+  bytesToBase64,
+  discoverExistingWebView,
+  fetchArgsToBridgeRequest,
+  mountBridgeGlobal,
   parseRawHeaders,
-  type BridgeRequestInit,
+  type BridgeRequest,
   type BridgeResponse,
-  type TavernCorsBridgeApi,
+  type HostBridgeApi,
 } from './core.js';
 
-declare function GM_xmlhttpRequest(details: Record<string, unknown>): void;
+declare function GM_xmlhttpRequest(details: Record<string, any>): void;
 
-export function gmFetch(url: string, init: BridgeRequestInit = {}): Promise<BridgeResponse> {
+function gmRequest(req: BridgeRequest): Promise<BridgeResponse> {
   return new Promise((resolve, reject) => {
     if (typeof GM_xmlhttpRequest !== 'function') {
-      reject(new Error('GM_xmlhttpRequest is unavailable in this environment'));
+      reject(new Error('GM_xmlhttpRequest is not available'));
       return;
     }
+    const data = req.bodyBase64 ? base64ToBytes(req.bodyBase64).buffer : undefined;
     GM_xmlhttpRequest({
-      method: (init.method || 'GET').toUpperCase(),
-      url,
-      headers: init.headers || {},
-      data: init.body,
-      timeout: init.timeoutMs || 60_000,
+      method: req.method || 'GET',
+      url: req.url,
+      headers: req.headers || {},
+      data,
+      binary: Boolean(data),
       responseType: 'arraybuffer',
-      onload: (resp: any) => {
-        const headers = parseRawHeaders(resp.responseHeaders || '');
-        const hasBuf = resp.response instanceof ArrayBuffer || ArrayBuffer.isView(resp.response);
-        const bodyBase64 = hasBuf
-          ? arrayBufferToBase64(resp.response instanceof ArrayBuffer ? resp.response : new Uint8Array(resp.response.buffer, resp.response.byteOffset, resp.response.byteLength))
-          : undefined;
+      timeout: req.timeoutMs || 60000,
+      onload(resp: any) {
+        const buf = resp.response instanceof ArrayBuffer
+          ? new Uint8Array(resp.response)
+          : new Uint8Array(0);
         resolve({
-          status: resp.status || 200,
-          headers,
-          bodyBase64,
-          bodyText: bodyBase64 ? undefined : String(resp.responseText || ''),
-          transport: 'gm-xmlhttprequest',
+          status: Number(resp.status) || 200,
+          statusText: String(resp.statusText || ''),
+          headers: parseRawHeaders(String(resp.responseHeaders || '')),
+          bodyBase64: bytesToBase64(buf),
         });
       },
-      onerror: (err: any) => reject(new Error(err?.error || err?.statusText || 'GM_xmlhttpRequest failed')),
-      ontimeout: () => reject(new Error('GM_xmlhttpRequest timed out')),
+      onerror(err: any) {
+        reject(new Error(err?.error || err?.statusText || 'GM_xmlhttpRequest failed'));
+      },
+      ontimeout() {
+        reject(new Error('GM_xmlhttpRequest timed out'));
+      },
     });
   });
 }
 
-export function initUserscriptBridge(): TavernCorsBridgeApi {
-  const api: TavernCorsBridgeApi = {
-    version: BRIDGE_VERSION,
+export function installUserscriptBridge(): HostBridgeApi {
+  const existingWv = discoverExistingWebView(
+    (globalThis as any).unsafeWindow || globalThis,
+  );
+  const api: HostBridgeApi = {
+    version: 1,
     transport: 'gm-xmlhttprequest',
-    fetch: gmFetch,
-    probe: () => ({
-      ok: typeof GM_xmlhttpRequest === 'function',
-      transport: 'gm-xmlhttprequest',
-      version: BRIDGE_VERSION,
-      chain: ['gm-xmlhttprequest'],
-    }),
+    request: gmRequest,
+    async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+      const req = await fetchArgsToBridgeRequest(input, init);
+      const res = await gmRequest(req);
+      return bridgeResponseToFetchResponse(res);
+    },
+    webview: existingWv,
+    capabilities() {
+      return {
+        cors: true,
+        webview: api.webview.isSupported(),
+        transport: api.transport,
+      };
+    },
   };
-  attachBridgeToWindow(api);
+  mountBridgeGlobal(api);
   return api;
 }
 
 if (typeof GM_xmlhttpRequest === 'function') {
-  initUserscriptBridge();
+  installUserscriptBridge();
 }

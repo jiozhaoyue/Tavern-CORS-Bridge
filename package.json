@@ -1,7 +1,7 @@
 {
   "name": "tavern-cors-bridge",
   "version": "1.0.0",
-  "description": "Isomorphic Tampermonkey Userscript & TavernHelper (JS-Slash-Runner) CORS bridge for SillyTavern, Luker, PureLuker, PureTavern, and ST-pack-transfer.",
+  "description": "Shell-agnostic universal CORS & host capability bridge (Userscript + Helper Script) exposing neutral window.__HOST_BRIDGE__.",
   "type": "module",
   "license": "AGPL-3.0-only",
   "repository": {

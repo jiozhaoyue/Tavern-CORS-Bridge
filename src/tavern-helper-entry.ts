@@ -1,172 +1,190 @@
-/**
- * TavernHelper (JS-Slash-Runner) isomorphic CORS bridge.
- * Follows StageDog/tavern_helper_template conventions (jsDelivr one-line import + hot reload).
- * Transport priority chain: Thin Shell Native Bridge -> Tampermonkey Bridge -> Stateless Proxy -> Direct Fetch.
- */
 import {
-  arrayBufferToBase64,
-  attachBridgeToWindow,
-  BRIDGE_VERSION,
-  getWindowTargets,
-  readConfiguredProxyUrl,
-  saveConfiguredProxyUrl,
-  type BridgeRequestInit,
+  bridgeResponseToFetchResponse,
+  bytesToBase64,
+  discoverExistingWebView,
+  fetchArgsToBridgeRequest,
+  mountBridgeGlobal,
+  normalizeHeaders,
+  type BridgeRequest,
   type BridgeResponse,
-  type TavernCorsBridgeApi,
+  type HostBridgeApi,
+  type HostWebViewCapability,
 } from './core.js';
 
-export type TransportKind = 'thin-shell-native' | 'gm-xmlhttprequest' | 'stateless-proxy' | 'direct-fetch';
+export interface HelperBridgeOptions {
+  proxyUrl?: string;
+}
 
-function findNativeSmartFetch(): ((url: string, init?: BridgeRequestInit) => Promise<any>) | null {
-  for (const t of getWindowTargets()) {
-    if (typeof t?.__PURELUKER_SMART_FETCH__ === 'function') {
-      return t.__PURELUKER_SMART_FETCH__;
+const PROXY_STORAGE_KEY = 'host_bridge_proxy_url_v1';
+
+function getSavedProxyUrl(): string {
+  try {
+    return globalThis.localStorage?.getItem(PROXY_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function getTargets(): any[] {
+  const list: any[] = [globalThis];
+  try {
+    if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
+      list.push(window.parent);
     }
-    if (typeof t?.__TAURI__?.core?.invoke === 'function') {
-      return async (url: string, init: BridgeRequestInit = {}) => {
-        const resp = await t.__TAURI__.core.invoke('proxy_http', {
-          req: {
-            url,
-            method: (init.method || 'GET').toUpperCase(),
-            headers: init.headers || {},
-            body: init.body ?? null,
-          },
-        });
-        return {
-          status: resp.status,
-          headers: resp.headers || {},
-          bodyBase64: resp.body_base64 || resp.bodyBase64,
-        };
-      };
+  } catch { /* cross-origin parent */ }
+  try {
+    if (typeof window !== 'undefined' && window.top && window.top !== window) {
+      list.push(window.top);
+    }
+  } catch { /* cross-origin top */ }
+  return list;
+}
+
+function findExistingBridge(): HostBridgeApi | null {
+  for (const t of getTargets()) {
+    const b = t?.__HOST_BRIDGE__ as HostBridgeApi | undefined;
+    if (b && (typeof b.request === 'function' || typeof b.fetch === 'function')) {
+      return b;
     }
   }
   return null;
 }
 
-function findUserscriptBridge(): TavernCorsBridgeApi | null {
-  for (const t of getWindowTargets()) {
-    const b = t?.__TAVERN_CORS_BRIDGE__ || t?.__PURELUKER_CORS_BRIDGE__;
-    if (b && typeof b.fetch === 'function' && b.transport === 'gm-xmlhttprequest') {
-      return b as TavernCorsBridgeApi;
-    }
+function findExistingWebView(): HostWebViewCapability {
+  for (const t of getTargets()) {
+    const wv = discoverExistingWebView(t);
+    if (wv.isSupported()) return wv;
   }
-  return null;
+  return discoverExistingWebView(globalThis);
 }
 
-export function detectTransportChain(explicitProxyUrl?: string): TransportKind[] {
-  const chain: TransportKind[] = [];
-  if (findNativeSmartFetch()) chain.push('thin-shell-native');
-  if (findUserscriptBridge()) chain.push('gm-xmlhttprequest');
-  if (readConfiguredProxyUrl(explicitProxyUrl)) chain.push('stateless-proxy');
-  chain.push('direct-fetch');
-  return chain;
-}
-
-export async function relayFetch(url: string, init: BridgeRequestInit = {}): Promise<BridgeResponse> {
-  // 1. Thin Shell Native Bridge (PureLuker Tauri / Capacitor / Harmony / Smart Fetch)
-  const nativeFetch = findNativeSmartFetch();
-  if (nativeFetch) {
-    const res = await nativeFetch(url, init);
-    const bodyBase64 = res.bodyBase64
-      ? res.bodyBase64
-      : res.bodyBytes
-        ? arrayBufferToBase64(res.bodyBytes)
-        : undefined;
-    return {
-      status: res.status ?? 200,
-      headers: res.headers || {},
-      bodyBase64,
-      bodyText: res.bodyText,
-      transport: 'thin-shell-native',
-    };
-  }
-
-  // 2. Tampermonkey GM_xmlhttpRequest Bridge
-  const gmBridge = findUserscriptBridge();
-  if (gmBridge) {
-    const res = await gmBridge.fetch(url, init);
-    return { ...res, transport: res.transport || 'gm-xmlhttprequest' };
-  }
-
-  // 3. Stateless Proxy (Cloudflare Worker / Deno / Vercel / Netlify / custom)
-  const proxyUrl = readConfiguredProxyUrl(init.proxyUrl);
-  if (proxyUrl) {
-    const targetUrl = proxyUrl.includes('{url}')
-      ? proxyUrl.replace('{url}', encodeURIComponent(url))
-      : `${proxyUrl.replace(/\/+$/, '')}/?url=${encodeURIComponent(url)}`;
-    const res = await fetch(targetUrl, {
-      method: (init.method || 'GET').toUpperCase(),
-      headers: init.headers,
-      body: init.body,
-    });
-    const headers: Record<string, string> = {};
-    res.headers.forEach((v, k) => {
-      headers[k.toLowerCase()] = v;
-    });
-    return {
-      status: res.status,
-      headers,
-      bodyBase64: arrayBufferToBase64(await res.arrayBuffer()),
-      transport: 'stateless-proxy',
-    };
-  }
-
-  // 4. Direct browser fetch fallback
-  const res = await fetch(url, {
-    method: (init.method || 'GET').toUpperCase(),
-    headers: init.headers,
-    body: init.body,
-  });
+async function responseToBridgeResponse(res: Response): Promise<BridgeResponse> {
+  const buf = new Uint8Array(await res.arrayBuffer());
   const headers: Record<string, string> = {};
-  res.headers.forEach((v, k) => {
-    headers[k.toLowerCase()] = v;
-  });
+  res.headers.forEach((v, k) => { headers[k] = v; });
   return {
     status: res.status,
+    statusText: res.statusText,
     headers,
-    bodyBase64: arrayBufferToBase64(await res.arrayBuffer()),
-    transport: 'direct-fetch',
+    bodyBase64: bytesToBase64(buf),
   };
 }
 
-let activeRelayApi: TavernCorsBridgeApi | null = null;
+export function createIsomorphicBridge(opts: HelperBridgeOptions = {}): HostBridgeApi {
+  const existing = findExistingBridge();
+  const webview = findExistingWebView();
+  const proxyUrl = opts.proxyUrl ?? getSavedProxyUrl();
 
-export function initTavernCorsBridge(): TavernCorsBridgeApi {
-  const gmBridge = findUserscriptBridge();
-  const api: TavernCorsBridgeApi = {
-    version: BRIDGE_VERSION,
-    transport: gmBridge ? 'gm-xmlhttprequest' : detectTransportChain()[0],
-    fetch: relayFetch,
-    probe: () => {
-      const chain = detectTransportChain();
+  // 1. Existing Host Native or Userscript Bridge (preserve & compose)
+  if (existing && (existing.transport === 'host-native' || existing.transport === 'gm-xmlhttprequest')) {
+    const wrapped: HostBridgeApi = {
+      version: 1,
+      transport: existing.transport,
+      async request(req: BridgeRequest): Promise<BridgeResponse> {
+        if (typeof existing.request === 'function') {
+          return existing.request(req);
+        }
+        const res = await existing.fetch(req.url, {
+          method: req.method || 'GET',
+          headers: req.headers,
+          body: req.bodyBase64 ? (await bridgeResponseToFetchResponse({
+            status: 200, statusText: '', headers: {}, bodyBase64: req.bodyBase64,
+          }).arrayBuffer()) : undefined,
+        });
+        return responseToBridgeResponse(res);
+      },
+      async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+        if (typeof existing.fetch === 'function') {
+          return existing.fetch(input, init);
+        }
+        const req = await fetchArgsToBridgeRequest(input, init);
+        const res = await existing.request(req);
+        return bridgeResponseToFetchResponse(res);
+      },
+      webview: existing.webview?.isSupported?.() ? existing.webview : webview,
+      capabilities() {
+        return {
+          cors: true,
+          webview: wrapped.webview.isSupported(),
+          transport: wrapped.transport,
+        };
+      },
+    };
+    return wrapped;
+  }
+
+  // 2. Stateless CORS Proxy
+  if (proxyUrl) {
+    const cleanProxy = proxyUrl.replace(/\/+$/, '');
+    const api: HostBridgeApi = {
+      version: 1,
+      transport: 'stateless-proxy',
+      async request(req: BridgeRequest): Promise<BridgeResponse> {
+        const res = await api.fetch(req.url, {
+          method: req.method || 'GET',
+          headers: req.headers,
+          body: req.bodyBase64 ? (await bridgeResponseToFetchResponse({
+            status: 200, statusText: '', headers: {}, bodyBase64: req.bodyBase64,
+          }).arrayBuffer()) : undefined,
+        });
+        return responseToBridgeResponse(res);
+      },
+      async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+        const req = await fetchArgsToBridgeRequest(input, init);
+        const target = `${cleanProxy}/?url=${encodeURIComponent(req.url)}`;
+        return globalThis.fetch(target, {
+          method: req.method,
+          headers: normalizeHeaders(req.headers),
+          body: init?.body,
+        });
+      },
+      webview,
+      capabilities() {
+        return {
+          cors: true,
+          webview: api.webview.isSupported(),
+          transport: api.transport,
+        };
+      },
+    };
+    return api;
+  }
+
+  // 3. Direct Fetch Fallback
+  const directApi: HostBridgeApi = {
+    version: 1,
+    transport: 'direct-fetch',
+    async request(req: BridgeRequest): Promise<BridgeResponse> {
+      const res = await globalThis.fetch(req.url, {
+        method: req.method || 'GET',
+        headers: req.headers,
+        body: req.bodyBase64 ? (await bridgeResponseToFetchResponse({
+          status: 200, statusText: '', headers: {}, bodyBase64: req.bodyBase64,
+        }).arrayBuffer()) : undefined,
+      });
+      return responseToBridgeResponse(res);
+    },
+    fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+      return globalThis.fetch(input, init);
+    },
+    webview,
+    capabilities() {
       return {
-        ok: true,
-        transport: chain[0],
-        version: BRIDGE_VERSION,
-        chain,
+        cors: false,
+        webview: directApi.webview.isSupported(),
+        transport: directApi.transport,
       };
     },
-    configure: (opts) => {
-      if (typeof opts?.proxyUrl === 'string') {
-        saveConfiguredProxyUrl(opts.proxyUrl);
-      }
-    },
-    destroy: () => {
-      activeRelayApi = null;
-    },
   };
+  return directApi;
+}
 
-  activeRelayApi = api;
-  if (!gmBridge) {
-    attachBridgeToWindow(api);
-  }
-  for (const t of getWindowTargets()) {
-    try {
-      t.__TAVERN_CORS_BRIDGE_RELAY__ = api;
-    } catch {}
-  }
+export function installHelperBridge(opts: HelperBridgeOptions = {}): HostBridgeApi {
+  const api = createIsomorphicBridge(opts);
+  mountBridgeGlobal(api);
   return api;
 }
 
-const instance = initTavernCorsBridge();
-export default instance;
+if (typeof window !== 'undefined' && typeof process === 'undefined') {
+  installHelperBridge();
+}

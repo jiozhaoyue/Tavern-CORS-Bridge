@@ -16,7 +16,7 @@ const userscriptBanner = `// ==UserScript==
 // @name         Tavern-CORS-Bridge
 // @namespace    https://github.com/jiozhaoyue/Tavern-CORS-Bridge
 // @version      ${pkg.version}
-// @description  Privileged GM_xmlhttpRequest CORS bridge exposing window.__TAVERN_CORS_BRIDGE__ for SillyTavern, Luker, PureLuker, PureTavern, and ST-pack-transfer.
+// @description  Shell-agnostic GM_xmlhttpRequest CORS & host capability bridge exposing neutral window.__HOST_BRIDGE__.
 // @license      AGPL-3.0-only
 // @match        *://*/*
 // @match        file://*/*

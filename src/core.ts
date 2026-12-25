@@ -1,116 +1,171 @@
-export interface BridgeRequestInit {
+export interface BridgeRequest {
+  url: string;
   method?: string;
   headers?: Record<string, string>;
-  body?: string;
+  bodyBase64?: string;
   timeoutMs?: number;
-  proxyUrl?: string;
 }
 
 export interface BridgeResponse {
   status: number;
+  statusText: string;
   headers: Record<string, string>;
-  bodyBase64?: string;
-  bodyText?: string;
-  transport?: string;
+  bodyBase64: string;
 }
 
-export interface BridgeProbeResult {
-  ok: boolean;
+export interface WebViewOpenOptions {
+  visible?: boolean;
+  userAgentMode?: 'default' | 'chrome';
+  idleTimeoutMs?: number;
+}
+
+export interface HostWebViewCapability {
+  isSupported(): boolean;
+  isEnabled(): boolean;
+  setEnabled?(enabled: boolean): void;
+  open(id: string, url: string, options?: WebViewOpenOptions): Promise<void>;
+  show(id: string): Promise<void>;
+  hide(id: string): Promise<void>;
+  close(id: string): Promise<void>;
+  injectScript(id: string, code: string): Promise<void>;
+  postMessage(id: string, payload: unknown): Promise<void>;
+  onMessage(id: string, handler: (payload: unknown) => void): () => void;
+  list(): string[];
+}
+
+export interface HostBridgeApi {
+  version: number;
   transport: string;
-  version: string;
-  chain?: string[];
+  request(req: BridgeRequest): Promise<BridgeResponse>;
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+  webview: HostWebViewCapability;
+  capabilities(): { cors: boolean; webview: boolean; transport: string };
 }
 
-export interface TavernCorsBridgeApi {
-  version: string;
-  transport: string;
-  fetch: (url: string, init?: BridgeRequestInit) => Promise<BridgeResponse>;
-  probe: () => BridgeProbeResult;
-  configure?: (opts: { proxyUrl?: string }) => void;
-  destroy?: () => void;
+export function createNoopWebViewCapability(): HostWebViewCapability {
+  const unsupported = async (): Promise<void> => {
+    throw new Error('Host WebView capability is not available in this runtime.');
+  };
+  return {
+    isSupported: () => false,
+    isEnabled: () => false,
+    setEnabled: () => {},
+    open: unsupported,
+    show: unsupported,
+    hide: unsupported,
+    close: unsupported,
+    injectScript: unsupported,
+    postMessage: unsupported,
+    onMessage: () => () => {},
+    list: () => [],
+  };
 }
 
-export const BRIDGE_VERSION = '1.0.0';
-export const PROXY_STORAGE_KEY = 'tavern_cors_bridge_proxy_url_v1';
-
-export function parseRawHeaders(raw: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const line of String(raw || '').split(/\r?\n/)) {
-    const idx = line.indexOf(':');
-    if (idx > 0) {
-      const k = line.slice(0, idx).trim().toLowerCase();
-      const v = line.slice(idx + 1).trim();
-      if (k) out[k] = out[k] ? `${out[k]}, ${v}` : v;
-    }
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
-  return out;
+  return btoa(binary);
 }
 
-export function arrayBufferToBase64(buf: ArrayBuffer | Uint8Array): string {
-  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-  const chunkSize = 0x8000;
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(bin);
-}
-
-export function base64ToUint8Array(b64: string): Uint8Array {
+export function base64ToBytes(b64: string): Uint8Array {
+  if (!b64) return new Uint8Array(0);
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
 
-export function getWindowTargets(): any[] {
-  const seen = new Set<any>();
-  const targets: any[] = [];
-  const add = (t: any) => {
-    if (t && !seen.has(t)) {
-      seen.add(t);
-      targets.push(t);
+export function normalizeHeaders(headers?: HeadersInit): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!headers) return out;
+  if (headers instanceof Headers) {
+    headers.forEach((v, k) => { out[k] = v; });
+  } else if (Array.isArray(headers)) {
+    for (const [k, v] of headers) out[k] = v;
+  } else {
+    for (const [k, v] of Object.entries(headers)) {
+      if (v !== undefined) out[k] = String(v);
     }
-  };
-  add(globalThis);
-  try {
-    if (typeof (globalThis as any).unsafeWindow !== 'undefined') {
-      add((globalThis as any).unsafeWindow);
-    }
-  } catch {}
-  try {
-    if (typeof window !== 'undefined') {
-      add(window);
-      if (window.parent && window.parent !== window) add(window.parent);
-      if (window.top && window.top !== window) add(window.top);
-    }
-  } catch {}
-  return targets;
-}
-
-export function attachBridgeToWindow(api: TavernCorsBridgeApi): void {
-  for (const t of getWindowTargets()) {
-    try {
-      t.__TAVERN_CORS_BRIDGE__ = api;
-      t.__PURELUKER_CORS_BRIDGE__ = api;
-    } catch {}
   }
+  return out;
 }
 
-export function readConfiguredProxyUrl(explicit?: string): string {
-  if (explicit && explicit.trim()) return explicit.trim();
-  try {
-    const ls = (globalThis as any).localStorage;
-    const saved = ls?.getItem?.(PROXY_STORAGE_KEY);
-    if (saved && saved.trim()) return saved.trim();
-  } catch {}
-  return '';
+export function parseRawHeaders(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of (raw || '').split(/\r?\n/)) {
+    const idx = line.indexOf(':');
+    if (idx > 0) {
+      out[line.slice(0, idx).trim().toLowerCase()] = line.slice(idx + 1).trim();
+    }
+  }
+  return out;
 }
 
-export function saveConfiguredProxyUrl(url: string): void {
+export function bridgeResponseToFetchResponse(res: BridgeResponse): Response {
+  const bodyBytes = base64ToBytes(res.bodyBase64);
+  const noBodyStatus = res.status === 204 || res.status === 205 || res.status === 304;
+  return new Response(noBodyStatus ? null : (bodyBytes.buffer as ArrayBuffer), {
+    status: res.status || 200,
+    statusText: res.statusText || '',
+    headers: res.headers || {},
+  });
+}
+
+export async function fetchArgsToBridgeRequest(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<BridgeRequest> {
+  const url = typeof input === 'string'
+    ? input
+    : input instanceof URL
+      ? input.toString()
+      : input.url;
+  const method = (init?.method || (typeof input !== 'string' && !(input instanceof URL) ? input.method : 'GET') || 'GET').toUpperCase();
+  const headers = normalizeHeaders(init?.headers || (typeof input !== 'string' && !(input instanceof URL) ? input.headers : undefined));
+  let bodyBase64: string | undefined;
+  const body = init?.body;
+  if (body !== undefined && body !== null) {
+    if (typeof body === 'string') {
+      bodyBase64 = bytesToBase64(new TextEncoder().encode(body));
+    } else if (body instanceof Uint8Array) {
+      bodyBase64 = bytesToBase64(body);
+    } else if (body instanceof ArrayBuffer) {
+      bodyBase64 = bytesToBase64(new Uint8Array(body));
+    } else if (typeof Blob !== 'undefined' && body instanceof Blob) {
+      bodyBase64 = bytesToBase64(new Uint8Array(await body.arrayBuffer()));
+    } else if (body instanceof URLSearchParams) {
+      bodyBase64 = bytesToBase64(new TextEncoder().encode(body.toString()));
+    } else {
+      bodyBase64 = bytesToBase64(new TextEncoder().encode(String(body)));
+    }
+  }
+  return { url, method, headers, bodyBase64 };
+}
+
+export function discoverExistingWebView(target: any): HostWebViewCapability {
+  const existing = target?.__HOST_BRIDGE__?.webview;
+  if (existing && typeof existing.isSupported === 'function' && typeof existing.open === 'function') {
+    return existing as HostWebViewCapability;
+  }
+  return createNoopWebViewCapability();
+}
+
+export function mountBridgeGlobal(api: HostBridgeApi): void {
+  const targets: any[] = [globalThis];
   try {
-    const ls = (globalThis as any).localStorage;
-    if (!url.trim()) ls?.removeItem?.(PROXY_STORAGE_KEY);
-    else ls?.setItem?.(PROXY_STORAGE_KEY, url.trim());
-  } catch {}
+    const uw = (globalThis as any).unsafeWindow;
+    if (uw && uw !== globalThis) targets.push(uw);
+  } catch { /* ignore */ }
+  for (const t of targets) {
+    try {
+      const prevWv = discoverExistingWebView(t);
+      if (!api.webview.isSupported() && prevWv.isSupported()) {
+        api.webview = prevWv;
+      }
+      t.__HOST_BRIDGE__ = api;
+    } catch { /* ignore */ }
+  }
 }

@@ -1,31 +1,32 @@
 # Tavern-CORS-Bridge
 
-[English](./README.md) | **简体中文**
+[English](./README.md)
 
-基于同一套 TypeScript 核心构建的同构跨域桥，统一服务 **PureLuker**、**PureTavern**、**原版 SillyTavern**、**Luker** 与 **ST-pack-transfer**。
+中立、无外壳绑定的通用跨域与宿主能力桥，对外统一暴露标准化的 `window.__HOST_BRIDGE__` 运行时契约。
 
-## 同构双产物
+## 构建产物（通过 CI 或 `npm run build` 生成）
 
-1. **油猴脚本（`dist/Tavern-CORS-Bridge.user.js`）**
-   - 基于 Tampermonkey `GM_xmlhttpRequest` 提供特权跨域能力，向页面暴露 `window.__TAVERN_CORS_BRIDGE__`。
-   - 直接打通局域网迁移、WebDAV、Git OAuth、TTS、生图接口与 Search Tools，无需自建中转后端。
-2. **酒馆助手同构版（`dist/tavern-helper/index.js`）**
-   - 遵循 `StageDog/tavern_helper_template` 规范，支持 jsDelivr 一行导入与免刷新热更新。
-   - 自动探测并按优先级中继：**薄壳原生桥 → 油猴桥 → 无状态代理 → 直连**。
+1. **油猴脚本** (`dist/Tavern-CORS-Bridge.user.js`)：基于 Tampermonkey / Violentmonkey / ScriptCat 的 `GM_xmlhttpRequest` 特权跨域桥。
+2. **同构助手脚本** (`dist/tavern-helper/index.js`)：自动探测并组合最优传输链：
+   - 宿主原生桥（`host-native`，自动透传 HTTP 与可选隔离 `webview` 原语）
+   - 油猴特权桥（`gm-xmlhttprequest`）
+   - 无状态跨域代理（`stateless-proxy`）
+   - 浏览器直连（`direct-fetch`）
 
-## 酒馆助手一行导入（jsDelivr）
+## 中立运行时契约（`window.__HOST_BRIDGE__`）
 
-```js
-import 'https://cdn.jsdelivr.net/gh/jiozhaoyue/Tavern-CORS-Bridge@main/dist/tavern-helper/index.js';
-```
+- `fetch(input, init?) -> Promise<Response>`
+- `request({ url, method?, headers?, bodyBase64?, timeoutMs? }) -> Promise<BridgeResponse>`
+- `webview`：可选宿主多 WebView 能力透传（`isSupported`、`isEnabled`、`open`、`show`、`hide`、`close`、`injectScript`、`postMessage`、`onMessage`、`list`）
+- `capabilities() -> { cors: boolean, webview: boolean, transport: string }`
 
-## 本地构建与验证
+## 开发与验证
 
 ```bash
 npm install
 npm run verify
 ```
 
-## 开源协议
+## 许可证
 
 `AGPL-3.0-only`
