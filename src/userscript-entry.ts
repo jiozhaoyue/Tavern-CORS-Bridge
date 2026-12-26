@@ -1,146 +1,12 @@
+import gmFetch from '@sec-ant/gm-fetch';
 import {
-  base64ToBytes,
-  bridgeResponseToFetchResponse,
-  bytesToBase64,
   discoverExistingWebView,
-  fetchArgsToBridgeRequest,
   mountBridgeGlobal,
-  parseRawHeaders,
-  wantsStreamingRequest,
-  type BridgeRequest,
-  type BridgeResponse,
   type HostBridgeApi,
 } from './core.js';
 
-declare function GM_xmlhttpRequest(details: Record<string, any>): { abort?: () => void } | void;
-
-function gmRequest(req: BridgeRequest): Promise<BridgeResponse> {
-  return new Promise((resolve, reject) => {
-    if (typeof GM_xmlhttpRequest !== 'function') {
-      reject(new Error('GM_xmlhttpRequest is not available'));
-      return;
-    }
-    const data = req.bodyBase64 ? base64ToBytes(req.bodyBase64).buffer : undefined;
-    GM_xmlhttpRequest({
-      method: req.method || 'GET',
-      url: req.url,
-      headers: req.headers || {},
-      data,
-      binary: Boolean(data),
-      responseType: 'arraybuffer',
-      timeout: req.timeoutMs || 60000,
-      onload(resp: any) {
-        const buf = resp.response instanceof ArrayBuffer
-          ? new Uint8Array(resp.response)
-          : new Uint8Array(0);
-        resolve({
-          status: Number(resp.status) || 200,
-          statusText: String(resp.statusText || ''),
-          headers: parseRawHeaders(String(resp.responseHeaders || '')),
-          bodyBase64: bytesToBase64(buf),
-        });
-      },
-      onerror(err: any) {
-        reject(new Error(err?.error || err?.statusText || 'GM_xmlhttpRequest failed'));
-      },
-      ontimeout() {
-        reject(new Error('GM_xmlhttpRequest timed out'));
-      },
-    });
-  });
-}
-
-function gmStreamFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  return new Promise(async (resolve, reject) => {
-    if (typeof GM_xmlhttpRequest !== 'function') {
-      reject(new Error('GM_xmlhttpRequest is not available'));
-      return;
-    }
-    const req = await fetchArgsToBridgeRequest(input, init);
-    const data = req.bodyBase64 ? base64ToBytes(req.bodyBase64).buffer : undefined;
-    const encoder = new TextEncoder();
-    let lastLength = 0;
-    let resolved = false;
-    let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
-    const stream = new ReadableStream<Uint8Array>({
-      start(c) {
-        controller = c;
-      },
-      cancel() {
-        try { handle?.abort?.(); } catch { /* ignore */ }
-      },
-    });
-
-    const flush = (text: string) => {
-      if (!controller || !text) return;
-      if (text.length > lastLength) {
-        const delta = text.slice(lastLength);
-        lastLength = text.length;
-        try { controller.enqueue(encoder.encode(delta)); } catch { /* closed */ }
-      }
-    };
-
-    const ensureResolved = (resp: any) => {
-      if (resolved) return;
-      resolved = true;
-      resolve(new Response(stream, {
-        status: Number(resp?.status) || 200,
-        statusText: String(resp?.statusText || ''),
-        headers: parseRawHeaders(String(resp?.responseHeaders || '')),
-      }));
-    };
-
-    const handle = GM_xmlhttpRequest({
-      method: req.method || 'GET',
-      url: req.url,
-      headers: req.headers || {},
-      data,
-      binary: Boolean(data),
-      responseType: 'text',
-      timeout: req.timeoutMs || 120000,
-      onprogress(resp: any) {
-        ensureResolved(resp);
-        if (typeof resp?.responseText === 'string') flush(resp.responseText);
-      },
-      onload(resp: any) {
-        ensureResolved(resp);
-        if (typeof resp?.responseText === 'string') flush(resp.responseText);
-        try { controller?.close(); } catch { /* already closed */ }
-      },
-      onerror(err: any) {
-        const e = new Error(err?.error || err?.statusText || 'GM_xmlhttpRequest failed');
-        if (!resolved) {
-          resolved = true;
-          reject(e);
-        } else {
-          try { controller?.error(e); } catch { /* closed */ }
-        }
-      },
-      ontimeout() {
-        const e = new Error('GM_xmlhttpRequest timed out');
-        if (!resolved) {
-          resolved = true;
-          reject(e);
-        } else {
-          try { controller?.error(e); } catch { /* closed */ }
-        }
-      },
-    });
-
-    if (init?.signal) {
-      init.signal.addEventListener('abort', () => {
-        try { handle?.abort?.(); } catch { /* ignore */ }
-        const e = new DOMException('Aborted', 'AbortError');
-        if (!resolved) {
-          resolved = true;
-          reject(e);
-        } else {
-          try { controller?.error(e); } catch { /* closed */ }
-        }
-      }, { once: true });
-    }
-  });
-}
+declare const GM_xmlhttpRequest: unknown;
+declare const GM: { xmlHttpRequest?: unknown } | undefined;
 
 export function installUserscriptBridge(): HostBridgeApi {
   const existingWv = discoverExistingWebView(
@@ -149,22 +15,16 @@ export function installUserscriptBridge(): HostBridgeApi {
   const api: HostBridgeApi = {
     version: 1,
     transport: 'gm-xmlhttprequest',
-    async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-      if (wantsStreamingRequest(init)) {
-        return gmStreamFetch(input, init);
-      }
-      const req = await fetchArgsToBridgeRequest(input, init);
-      const res = await gmRequest(req);
-      return bridgeResponseToFetchResponse(res);
+    fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+      return gmFetch(input, init);
     },
     webview: existingWv,
     capabilities() {
-      const wvSupported = api.webview.isSupported();
       return {
         crossOriginHttp: true,
         customHeaders: true,
         streaming: true,
-        webview: wvSupported,
+        webview: api.webview.isSupported(),
         transport: api.transport,
       };
     },
@@ -173,6 +33,6 @@ export function installUserscriptBridge(): HostBridgeApi {
   return api;
 }
 
-if (typeof GM_xmlhttpRequest === 'function') {
+if (typeof GM_xmlhttpRequest === 'function' || typeof GM?.xmlHttpRequest === 'function') {
   installUserscriptBridge();
 }

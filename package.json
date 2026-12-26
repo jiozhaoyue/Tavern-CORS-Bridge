@@ -23,5 +23,8 @@
   },
   "engines": {
     "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "@sec-ant/gm-fetch": "^1.2.6"
   }
 }
