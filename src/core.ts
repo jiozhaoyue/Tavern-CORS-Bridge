@@ -1,3 +1,4 @@
+import { installLlmRouteOffload } from './llm-route-offload.js';
 export interface BridgeRequest {
   url: string;
   method?: string;
@@ -195,6 +196,7 @@ export function mountBridgeGlobal(api: HostBridgeApi): void {
         api.webview = prevWv;
       }
       t.__HOST_BRIDGE__ = api;
+      installLlmRouteOffload(() => t.__HOST_BRIDGE__, t);
     } catch { /* ignore */ }
   }
 }

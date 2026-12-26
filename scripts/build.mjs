@@ -77,6 +77,7 @@ await Promise.all([
     format: 'esm',
     platform: 'browser',
     target: 'es2022',
+    minify: true,
     banner: {
       js: `/* Tavern-CORS-Bridge TavernHelper Bundle v${pkg.version} | AGPL-3.0-only */`,
     },
@@ -89,6 +90,7 @@ await Promise.all([
     format: 'esm',
     platform: 'browser',
     target: 'es2022',
+    minify: true,
     banner: {
       js: `/* Tavern-CORS-Bridge ST Extension v${pkg.version} | AGPL-3.0-only */`,
     },

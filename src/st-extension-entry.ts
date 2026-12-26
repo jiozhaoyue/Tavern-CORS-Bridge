@@ -1,4 +1,5 @@
 import { installHelperBridge } from './tavern-helper-entry.js';
+import { readOffloadConfig, saveOffloadConfig } from './llm-route-offload.js';
 
 const PROXY_STORAGE_KEY = 'host_bridge_proxy_url_v1';
 const PANEL_ID = 'tcb_st_extension_panel';
@@ -50,6 +51,11 @@ export function mountStExtensionPanel(): void {
       <button id="tcb_proxy_save" class="menu_button" type="button">保存并应用</button>
       <button id="tcb_proxy_probe" class="menu_button" type="button">探活</button>
     </div>
+    <div class="tcb-ext-row">
+      <label><input id="tcb_offload_enabled" type="checkbox" ${readOffloadConfig().enabled ? 'checked' : ''} /> 浏览器侧短路模型路由</label>
+      <input id="tcb_offload_patterns" class="text_pole" type="text" value="" placeholder=".invalid, http://127.0.0.1:11434/v1" />
+      <button id="tcb_offload_save" class="menu_button" type="button">保存规则</button>
+    </div>
     <div id="tcb_ext_status" class="tcb-ext-status">已挂载 window.__HOST_BRIDGE__</div>
   `;
   container.appendChild(root);
@@ -65,6 +71,14 @@ export function mountStExtensionPanel(): void {
     badgeEl.dataset.cors = String(c.crossOriginHttp);
     capsEl.textContent = `CrossOriginHTTP: ${c.crossOriginHttp ? 'ON' : 'OFF'} · Streaming: ${c.streaming ? 'ON' : 'OFF'} · WebView: ${c.webview ? 'ON' : 'OFF'}`;
   };
+
+  root.querySelector('#tcb_offload_save')?.addEventListener('click', () => {
+    const en = Boolean(root.querySelector<HTMLInputElement>('#tcb_offload_enabled')?.checked);
+    const pats = (root.querySelector<HTMLInputElement>('#tcb_offload_patterns')?.value || '')
+      .split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean);
+    const saved = saveOffloadConfig({ enabled: en, patterns: pats });
+    statusEl.textContent = `模型路由短路: ${saved.enabled ? '开启' : '关闭'} ()`;
+  });
 
   root.querySelector('#tcb_proxy_save')?.addEventListener('click', () => {
     saveProxyUrl(inputEl.value);
