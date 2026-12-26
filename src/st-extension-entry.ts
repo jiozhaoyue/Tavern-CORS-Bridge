@@ -41,23 +41,34 @@ export function mountStExtensionPanel(): void {
   root.innerHTML = `
     <div class="tcb-ext-header">
       <strong>Tavern-CORS-Bridge</strong>
-      <span class="tcb-ext-badge" data-cors="${caps.crossOriginHttp}">${caps.transport}</span>
+      <span class="tcb-ext-badge" id="tcb_ext_badge"></span>
     </div>
-    <div class="tcb-ext-caps" id="tcb_ext_caps">
-      CrossOriginHTTP: ${caps.crossOriginHttp ? 'ON' : 'OFF'} · Streaming: ${caps.streaming ? 'ON' : 'OFF'} · WebView: ${caps.webview ? 'ON' : 'OFF'}
-    </div>
+    <div class="tcb-ext-caps" id="tcb_ext_caps"></div>
     <div class="tcb-ext-row">
-      <input id="tcb_proxy_url" class="text_pole" type="url" value="${readProxyUrl()}" placeholder="可选无状态代理 (如 https://proxy.example.com)" />
+      <input id="tcb_proxy_url" class="text_pole" type="url" value="" placeholder="可选无状态代理 (如 https://proxy.example.com)" />
       <button id="tcb_proxy_save" class="menu_button" type="button">保存并应用</button>
       <button id="tcb_proxy_probe" class="menu_button" type="button">探活</button>
     </div>
     <div class="tcb-ext-row">
-      <label><input id="tcb_offload_enabled" type="checkbox" ${readOffloadConfig().enabled ? 'checked' : ''} /> 浏览器侧短路模型路由</label>
+      <label><input id="tcb_offload_enabled" type="checkbox" /> 浏览器侧短路模型路由</label>
       <input id="tcb_offload_patterns" class="text_pole" type="text" value="" placeholder=".invalid, http://127.0.0.1:11434/v1" />
       <button id="tcb_offload_save" class="menu_button" type="button">保存规则</button>
     </div>
     <div id="tcb_ext_status" class="tcb-ext-status">已挂载 window.__HOST_BRIDGE__</div>
   `;
+  const badgeEl = root.querySelector<HTMLElement>('#tcb_ext_badge');
+  if (badgeEl) {
+    badgeEl.dataset.cors = String(Boolean(caps.crossOriginHttp));
+    badgeEl.textContent = String(caps.transport ?? '');
+  }
+  const initCapsEl = root.querySelector<HTMLElement>('#tcb_ext_caps');
+  if (initCapsEl) {
+    initCapsEl.textContent = `CrossOriginHTTP: ${caps.crossOriginHttp ? 'ON' : 'OFF'} · Streaming: ${caps.streaming ? 'ON' : 'OFF'} · WebView: ${caps.webview ? 'ON' : 'OFF'}`;
+  }
+  const initInputEl = root.querySelector<HTMLInputElement>('#tcb_proxy_url');
+  if (initInputEl) initInputEl.value = readProxyUrl();
+  const initOffloadEl = root.querySelector<HTMLInputElement>('#tcb_offload_enabled');
+  if (initOffloadEl) initOffloadEl.checked = Boolean(readOffloadConfig().enabled);
   container.appendChild(root);
 
   const inputEl = root.querySelector<HTMLInputElement>('#tcb_proxy_url')!;
