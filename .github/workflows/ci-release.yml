@@ -22,7 +22,10 @@ jobs:
           node-version: '22'
           cache: 'npm'
       - run: npm ci
-      - run: npm run verify
+      - name: Verify & build with channel-matched stable URL
+        env:
+          TCB_RELEASE_CHANNEL: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && 'stable' || 'pre' }}
+        run: npm run verify
       - name: Package MV3 & ST Extension zips + SHA256SUMS
         run: |
           (cd dist/mv3 && zip -rq ../Tavern-CORS-Bridge-mv3.zip .)
@@ -41,7 +44,7 @@ jobs:
 
   release:
     needs: verify-and-build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -56,12 +59,22 @@ jobs:
             dist/Tavern-CORS-Bridge-mv3.zip
             dist/Tavern-CORS-Bridge-st-extension.zip
             dist/SHA256SUMS.txt
-      - uses: softprops/action-gh-release@v2
-        with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
-            dist/Tavern-CORS-Bridge.user.js
-            dist/Tavern-CORS-Bridge-mv3.zip
-            dist/Tavern-CORS-Bridge-st-extension.zip
-            dist/tavern-helper/index.js
-            dist/SHA256SUMS.txt
+      - name: Publish Rolling Pre or Stable Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]] && [[ "${GITHUB_REF_NAME}" != *-* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            FLAGS=""
+            TITLE="Tavern-CORS-Bridge ${TAG}"
+          else
+            TAG="pre"
+            FLAGS="--prerelease"
+            TITLE="Tavern-CORS-Bridge Pre-release"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/Tavern-CORS-Bridge.user.js dist/Tavern-CORS-Bridge-mv3.zip dist/Tavern-CORS-Bridge-st-extension.zip dist/tavern-helper/index.js dist/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --target "$GITHUB_SHA" $FLAGS --title "$TITLE"
+          else
+            gh release create "$TAG" dist/Tavern-CORS-Bridge.user.js dist/Tavern-CORS-Bridge-mv3.zip dist/Tavern-CORS-Bridge-st-extension.zip dist/tavern-helper/index.js dist/SHA256SUMS.txt --target "$GITHUB_SHA" $FLAGS --title "$TITLE"
+          fi

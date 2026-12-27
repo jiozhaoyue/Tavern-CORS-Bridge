@@ -15,6 +15,11 @@ fs.mkdirSync(thDir, { recursive: true });
 fs.mkdirSync(stDir, { recursive: true });
 
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const REPO_SLUG = process.env.GITHUB_REPOSITORY || 'jiozhaoyue/Tavern-CORS-Bridge';
+const RELEASE_CHANNEL = (process.env.TCB_RELEASE_CHANNEL || (String(pkg.version).includes('-') ? 'pre' : 'stable')).toLowerCase() === 'pre' ? 'pre' : 'stable';
+const STABLE_USERSCRIPT_URL = RELEASE_CHANNEL === 'pre'
+  ? `https://github.com/${REPO_SLUG}/releases/download/pre/Tavern-CORS-Bridge.user.js`
+  : `https://github.com/${REPO_SLUG}/releases/latest/download/Tavern-CORS-Bridge.user.js`;
 
 const userscriptBanner = `// ==UserScript==
 // @name         Tavern-CORS-Bridge
@@ -27,6 +32,8 @@ const userscriptBanner = `// ==UserScript==
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
 // @connect      *
+// @downloadURL  ${STABLE_USERSCRIPT_URL}
+// @updateURL    ${STABLE_USERSCRIPT_URL}
 // @run-at       document-start
 // ==/UserScript==`;
 

@@ -56,10 +56,10 @@ export function mountStExtensionPanel(): void {
     </div>
     <div id="tcb_ext_status" class="tcb-ext-status">已挂载 window.__HOST_BRIDGE__</div>
   `;
-  const badgeEl = root.querySelector<HTMLElement>('#tcb_ext_badge');
-  if (badgeEl) {
-    badgeEl.dataset.cors = String(Boolean(caps.crossOriginHttp));
-    badgeEl.textContent = String(caps.transport ?? '');
+  const statusBadgeEl = root.querySelector<HTMLElement>('#tcb_ext_badge');
+  if (statusBadgeEl) {
+    statusBadgeEl.dataset.cors = String(Boolean(caps.crossOriginHttp));
+    statusBadgeEl.textContent = String(caps.transport ?? '');
   }
   const initCapsEl = root.querySelector<HTMLElement>('#tcb_ext_caps');
   if (initCapsEl) {
