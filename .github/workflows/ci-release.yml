@@ -72,9 +72,9 @@ jobs:
             FLAGS="--prerelease"
             TITLE="Tavern-CORS-Bridge Pre-release"
           fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/Tavern-CORS-Bridge.user.js dist/Tavern-CORS-Bridge-mv3.zip dist/Tavern-CORS-Bridge-st-extension.zip dist/tavern-helper/index.js dist/SHA256SUMS.txt --clobber
-            gh release edit "$TAG" --target "$GITHUB_SHA" $FLAGS --title "$TITLE"
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" dist/Tavern-CORS-Bridge.user.js dist/Tavern-CORS-Bridge-mv3.zip dist/Tavern-CORS-Bridge-st-extension.zip dist/tavern-helper/index.js dist/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" $FLAGS --title "$TITLE"
           else
-            gh release create "$TAG" dist/Tavern-CORS-Bridge.user.js dist/Tavern-CORS-Bridge-mv3.zip dist/Tavern-CORS-Bridge-st-extension.zip dist/tavern-helper/index.js dist/SHA256SUMS.txt --target "$GITHUB_SHA" $FLAGS --title "$TITLE"
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" dist/Tavern-CORS-Bridge.user.js dist/Tavern-CORS-Bridge-mv3.zip dist/Tavern-CORS-Bridge-st-extension.zip dist/tavern-helper/index.js dist/SHA256SUMS.txt --target "$GITHUB_SHA" $FLAGS --title "$TITLE"
           fi
